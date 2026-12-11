@@ -1,0 +1,127 @@
+:root {
+    --bg: #f4f6f9;
+    --card: #ffffff;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --primary: #2563eb;
+    --healthy: #16a34a;
+    --warning: #d97706;
+    --critical: #dc2626;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+    font-family: "Segoe UI", Roboto, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+}
+
+.topbar {
+    background: #111827;
+    color: #fff;
+    padding: 18px 32px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+}
+.topbar h1 { font-size: 1.5rem; }
+.subtitle { color: #9ca3af; font-size: 0.9rem; }
+.topbar-right { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.clock { font-family: Consolas, monospace; font-size: 0.95rem; color: #d1d5db; }
+
+.btn {
+    background: var(--primary);
+    color: #fff;
+    text-decoration: none;
+    padding: 9px 16px;
+    border-radius: 6px;
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+.btn:hover { background: #1d4ed8; }
+
+.container { max-width: 1200px; margin: 24px auto; padding: 0 20px; }
+
+.info-row, .metrics, .panels { display: grid; gap: 16px; }
+.info-row { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); margin-bottom: 16px; }
+.metrics { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.panels { grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); margin-top: 8px; }
+
+.info-card, .metric-card, .panel {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 18px 20px;
+}
+.info-card { display: flex; flex-direction: column; }
+.label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
+.info-card .value { font-size: 1.25rem; font-weight: 600; }
+
+.metric-card { border-top: 4px solid var(--border); }
+.metric-card.healthy { border-top-color: var(--healthy); }
+.metric-card.warning { border-top-color: var(--warning); }
+.metric-card.critical { border-top-color: var(--critical); }
+
+.metric-header { display: flex; justify-content: space-between; align-items: center; }
+.metric-header h2 { font-size: 1rem; color: var(--muted); font-weight: 600; }
+.metric-value { font-size: 2.2rem; font-weight: 700; margin: 6px 0 10px; }
+.metric-detail { color: var(--muted); font-size: 0.85rem; margin-top: 8px; }
+
+.progress { height: 12px; background: var(--border); border-radius: 6px; overflow: hidden; }
+.progress-bar { height: 100%; width: 0; background: var(--healthy); transition: width 0.6s ease, background 0.3s; }
+.progress-bar.warning { background: var(--warning); }
+.progress-bar.critical { background: var(--critical); }
+
+.badge {
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 999px;
+    text-transform: uppercase;
+    background: var(--border);
+    color: var(--muted);
+}
+.badge.healthy, .status-healthy { color: var(--healthy); }
+.badge.warning, .status-warning { color: var(--warning); }
+.badge.critical, .status-critical { color: var(--critical); }
+.badge.healthy { background: #dcfce7; }
+.badge.warning { background: #fef3c7; }
+.badge.critical { background: #fee2e2; }
+
+.alert-banner {
+    background: #fee2e2;
+    border: 1px solid #fca5a5;
+    color: #991b1b;
+    border-radius: 8px;
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    font-weight: 600;
+}
+.hidden { display: none; }
+
+.note { color: var(--muted); font-size: 0.85rem; margin: 14px 0; }
+
+.panel h2 { font-size: 1.05rem; margin-bottom: 10px; }
+.log-list {
+    list-style: none;
+    max-height: 320px;
+    overflow-y: auto;
+    font-family: Consolas, monospace;
+    font-size: 0.8rem;
+}
+.log-list li { padding: 6px 4px; border-bottom: 1px solid var(--border); word-break: break-word; }
+.log-list li.warn { color: var(--critical); }
+.log-list li.empty { color: var(--muted); font-family: inherit; }
+
+.footer { text-align: center; color: var(--muted); font-size: 0.8rem; padding: 24px; }
+
+@media (max-width: 600px) {
+    .topbar { padding: 16px; }
+    .panels { grid-template-columns: 1fr; }
+    .metric-value { font-size: 1.8rem; }
+}

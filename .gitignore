@@ -1,0 +1,28 @@
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Generated logs and reports
+logs/
+reports/
+*.log
+
+# Sensitive files
+.env
+.env.*
+*.pem
+*.key
+secrets.*
+credentials.json
+
+# IDE / OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
