@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign in - System Health Monitor</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <header class="topbar">
+        <div>
+            <h1>System Health Monitor</h1>
+            <p class="subtitle">Support engineer sign in</p>
+        </div>
+        <nav class="topbar-right">
+            <a class="nav-link" href="/">Health Dashboard</a>
+            <a class="nav-link" href="/incidents">Incidents (read-only)</a>
+        </nav>
+    </header>
+    <main class="container narrow">
+        <form class="panel login-form" method="post" action="{{ url_for('incidents.login_page') }}">
+            <h2>Sign in</h2>
+            {% if error %}<p class="form-msg error" role="alert">{{ error }}</p>{% endif %}
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="next" value="{{ next_url }}">
+            <label>Username<input name="username" required maxlength="64" autocomplete="username" autofocus></label>
+            <label>Password<input name="password" type="password" required maxlength="128" autocomplete="current-password"></label>
+            <button class="btn" type="submit">Sign in</button>
+            <p class="note">Accounts are created by an administrator. Visitors can browse incidents without signing in.</p>
+        </form>
+    </main>
+</body>
+</html>

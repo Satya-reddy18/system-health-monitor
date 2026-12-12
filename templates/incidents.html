@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
+    <title>Incident Management - System Health Monitor</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body data-signed-in="{{ '1' if user else '0' }}" data-admin="{{ '1' if user and user.is_admin else '0' }}">
+    <header class="topbar">
+        <div>
+            <h1>Incident Management</h1>
+            <p class="subtitle">Ticket tracking for threshold alerts &amp; support requests</p>
+        </div>
+        <nav class="topbar-right">
+            <a class="nav-link" href="/">Health Dashboard</a>
+            <form class="report-form" action="{{ url_for('incidents.download_incident_report') }}" method="get">
+                <label class="sr-only" for="report-date">Report date</label>
+                <input type="date" id="report-date" name="date">
+                <button class="btn" type="submit">Download Incident Report</button>
+            </form>
+            {% if user %}
+            <span class="user-chip" title="Signed in">{{ user.full_name }} &middot; {{ 'Admin' if user.is_admin else 'Support Engineer' }}</span>
+            <form action="{{ url_for('incidents.logout') }}" method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="btn btn-ghost" type="submit">Sign out</button>
+            </form>
+            {% else %}
+            <a class="btn btn-ghost" href="{{ url_for('incidents.login_page') }}">Sign in</a>
+            {% endif %}
+        </nav>
+    </header>
+
+    <main class="container">
+        {% if not user %}
+        <section class="demo-banner">Read-only demo: you can browse tickets and reports.
+            <a href="{{ url_for('incidents.login_page') }}">Sign in</a> as a support engineer to create or update tickets.</section>
+        {% endif %}
+
+        <section class="stat-row" id="stat-row" aria-label="Ticket counts">
+            {% for key, label in [('total','Total'), ('Open','Open'), ('Assigned','Assigned'), ('In Progress','In Progress'),
+                                  ('Pending','Pending'), ('Resolved','Resolved'), ('Closed','Closed'), ('mttr','MTTR')] %}
+            <button type="button" class="stat-card" data-stat="{{ key }}">
+                <span class="label">{{ label }}</span>
+                <span class="value" data-stat-value="{{ key }}">--</span>
+            </button>
+            {% endfor %}
+        </section>
+
+        <section class="panel">
+            <div class="panel-head">
+                <h2>Tickets <span class="muted" id="ticket-count"></span></h2>
+                {% if user %}<button class="btn" type="button" id="new-ticket-btn">+ New Ticket</button>{% endif %}
+            </div>
+            <form class="filters" id="filters" role="search">
+                <input type="search" name="q" placeholder="Search number, title or description" maxlength="100" aria-label="Search">
+                <select name="status" aria-label="Status"><option value="">All statuses</option><option value="active">Active (not resolved)</option></select>
+                <select name="priority" aria-label="Priority"><option value="">All priorities</option></select>
+                <select name="category" aria-label="Category"><option value="">All categories</option></select>
+                <select name="assignee" aria-label="Assignee"><option value="">All assignees</option><option value="unassigned">Unassigned</option></select>
+                <button class="btn btn-ghost" type="reset">Clear</button>
+            </form>
+            <div class="table-wrap">
+                <table class="tickets">
+                    <thead><tr><th>Number</th><th>Title</th><th>Priority</th><th>Status</th><th>Category</th><th>Assignee</th><th>Updated</th></tr></thead>
+                    <tbody id="ticket-body"><tr><td colspan="7" class="empty">Loading tickets...</td></tr></tbody>
+                </table>
+            </div>
+            <div class="pager">
+                <button class="btn btn-ghost" type="button" id="prev-page">&larr; Previous</button>
+                <span class="muted" id="page-info"></span>
+                <button class="btn btn-ghost" type="button" id="next-page">Next &rarr;</button>
+            </div>
+        </section>
+
+        <section class="panels">
+            <div class="panel">
+                <h2>Incident Statistics</h2>
+                <div class="stat-split">
+                    <div><h3>Active by priority</h3><ul class="kv" id="by-priority"></ul></div>
+                    <div><h3>All tickets by category</h3><ul class="kv" id="by-category"></ul></div>
+                </div>
+                <p class="note" id="mttr-note">MTTR is calculated from resolved incidents (created &rarr; resolved).</p>
+            </div>
+            <div class="panel">
+                <h2>Resolution History</h2>
+                <ul class="history-list" id="resolution-history"><li class="empty">No resolved incidents yet.</li></ul>
+            </div>
+        </section>
+
+        <section class="panel" id="team-panel">
+            <h2>Support Engineers</h2>
+            <ul class="team-list" id="team-list"></ul>
+            {% if user and user.is_admin %}
+            <details class="admin-box">
+                <summary>Add a support engineer or admin</summary>
+                <form id="user-form" class="form-grid" autocomplete="off">
+                    <label>Username<input name="username" required minlength="3" maxlength="32" pattern="[A-Za-z0-9_.\-]+"></label>
+                    <label>Full name<input name="full_name" required minlength="2" maxlength="100"></label>
+                    <label>Email (optional)<input name="email" type="email" maxlength="254"></label>
+                    <label>Role<select name="role"><option value="engineer">Support Engineer</option><option value="admin">Admin</option></select></label>
+                    <label>Temporary password<input name="password" type="password" required minlength="8" maxlength="128" autocomplete="new-password"></label>
+                    <div class="form-actions"><button class="btn" type="submit">Create account</button></div>
+                    <p class="form-msg" id="user-msg" role="status"></p>
+                </form>
+            </details>
+            {% endif %}
+        </section>
+
+        {% if user and user.is_admin %}
+        <section class="panel" id="security-panel">
+            <div class="panel-head">
+                <h2>Security Logs <span class="muted" id="sec-count"></span></h2>
+                <button class="btn btn-ghost" type="button" id="sec-refresh">Refresh</button>
+            </div>
+            <p class="note">Sign-ins, lockouts, denied requests and account changes. Visible to administrators only.
+                Passwords, tokens and cookies are never recorded.</p>
+            <form class="filters sec-filters" id="sec-filters" role="search">
+                <input type="search" name="q" placeholder="Search actor, action, target, details or IP" maxlength="100" aria-label="Search security logs">
+                <select name="event_type" aria-label="Event type"><option value="">All events</option></select>
+                <select name="result" aria-label="Result"><option value="">All results</option></select>
+                <input type="date" name="date_from" aria-label="From date (UTC)" title="From date (UTC)">
+                <input type="date" name="date_to" aria-label="To date (UTC)" title="To date (UTC)">
+                <button class="btn btn-ghost" type="reset">Clear</button>
+            </form>
+            <div class="table-wrap">
+                <table class="tickets sec-table">
+                    <thead><tr><th>Time</th><th>Event</th><th>Result</th><th>Actor</th><th>Action</th><th>Target</th><th>Details</th><th>IP</th></tr></thead>
+                    <tbody id="sec-body"><tr><td colspan="8" class="empty">Loading security events...</td></tr></tbody>
+                </table>
+            </div>
+            <div class="pager">
+                <button class="btn btn-ghost" type="button" id="sec-prev">&larr; Previous</button>
+                <span class="muted" id="sec-page"></span>
+                <button class="btn btn-ghost" type="button" id="sec-next">Next &rarr;</button>
+            </div>
+        </section>
+        {% endif %}
+
+        <p class="note">Tickets are opened automatically when CPU, RAM or disk usage reaches {{ threshold }}%.
+            A continuing breach updates the same ticket; monitoring never closes a ticket on its own.</p>
+    </main>
+
+    <!-- New ticket -->
+    <dialog id="new-dialog" class="modal" aria-labelledby="new-title">
+        <form id="new-form" class="form-grid" method="dialog">
+            <h2 id="new-title" class="full">New Ticket</h2>
+            <label class="full">Title<input name="title" required minlength="5" maxlength="200"></label>
+            <label class="full">Description<textarea name="description" rows="4" maxlength="5000"></textarea></label>
+            <label>Category<select name="category" required></select></label>
+            <label>Priority<select name="priority" required></select></label>
+            <label class="full">Assignee<select name="assignee_id"><option value="">Unassigned</option></select></label>
+            <p class="form-msg full" id="new-msg" role="alert"></p>
+            <div class="form-actions full">
+                <button class="btn btn-ghost" type="button" data-close>Cancel</button>
+                <button class="btn" type="submit" value="create">Create Ticket</button>
+            </div>
+        </form>
+    </dialog>
+
+    <!-- Ticket detail -->
+    <dialog id="detail-dialog" class="modal modal-wide" aria-labelledby="detail-title">
+        <div class="detail-head">
+            <div>
+                <span class="muted" id="d-number"></span>
+                <h2 id="detail-title"></h2>
+                <div class="badges" id="d-badges"></div>
+            </div>
+            <button class="btn btn-ghost" type="button" data-close aria-label="Close">&times;</button>
+        </div>
+        <div class="detail-body" id="detail-body"></div>
+    </dialog>
+
+    <footer class="footer">System Health Monitoring and Daily Task Automation &middot; Incident Management</footer>
+    <script src="{{ url_for('static', filename='incidents.js') }}"></script>
+</body>
+</html>
