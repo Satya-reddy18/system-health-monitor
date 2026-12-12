@@ -1,16 +1,55 @@
 """Flask web dashboard for System Health Monitoring and Daily Task Automation."""
 
 import os
+import secrets
 import threading
+from datetime import timedelta
 
 from flask import Flask, jsonify, render_template, send_file
 
+import incidents
 import monitor
 
 LOG_INTERVAL_SECONDS = 60
 LOCK_FILE = os.path.join(monitor.LOG_DIR, "monitor.lock")
 
 app = Flask(__name__)
+
+# ---- security configuration (secrets come only from the environment) ----
+_secret = os.environ.get("SECRET_KEY")
+if not _secret:
+    _secret = secrets.token_hex(32)
+    print("[app] SECRET_KEY not set: using a temporary key (sign-ins reset on restart). "
+          "Set SECRET_KEY in the environment for production.")
+_on_render = bool(os.environ.get("RENDER"))
+app.config.update(
+    SECRET_KEY=_secret,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.environ.get("SESSION_COOKIE_SECURE", "1" if _on_render else "0") == "1",
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+    MAX_CONTENT_LENGTH=64 * 1024,  # API payloads are small text
+)
+if _on_render or os.environ.get("TRUST_PROXY") == "1":
+    # Render terminates TLS in one proxy hop; trust it for client IP / scheme.
+    from werkzeug.middleware.proxy_fix import ProxyFix
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1)
+
+
+@app.after_request
+def _security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "same-origin")
+    response.headers.setdefault(
+        "Content-Security-Policy",
+        "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; "
+        "form-action 'self'; frame-ancestors 'none'")
+    return response
+
+
+incidents.init_app(app)
+
 _stop_event = threading.Event()
 _start_lock = threading.Lock()
 _logger_thread = None
@@ -53,9 +92,12 @@ def background_logger():
                 print(f"[logger] pid {os.getpid()} is recording metrics every {LOG_INTERVAL_SECONDS}s")
         if lock_handle is not None:
             try:
-                monitor.record_metrics()
+                sample = monitor.record_metrics()
             except Exception as exc:  # keep the scheduler alive on unexpected errors
                 print(f"[logger] failed to record metrics: {exc}")
+            else:
+                # Open/update incident tickets for threshold breaches (never raises).
+                incidents.handle_metrics(sample)
         _stop_event.wait(LOG_INTERVAL_SECONDS)
 
 
@@ -71,7 +113,9 @@ def start_background_logger():
 
 # Start monitoring at import time so it also runs when a WSGI server such as
 # Gunicorn imports `app:app` (the __main__ block below is skipped in that case).
-start_background_logger()
+# MONITOR_DISABLED=1 skips it (used by the test suite).
+if os.environ.get("MONITOR_DISABLED") != "1":
+    start_background_logger()
 
 
 @app.route("/")

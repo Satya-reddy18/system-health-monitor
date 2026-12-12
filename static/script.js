@@ -77,9 +77,24 @@ async function refreshLogs() {
     }
 }
 
+async function refreshIncidentCount() {
+    const el = document.getElementById("active-incidents");
+    if (!el) return;
+    try {
+        const res = await fetch("/api/incidents/stats");
+        if (!res.ok) throw new Error();
+        const s = await res.json();
+        el.textContent = s.active;
+        el.className = `value ${s.active ? "status-critical" : "status-healthy"}`;
+    } catch (err) {
+        el.textContent = "--";
+    }
+}
+
 function refreshAll() {
     refreshMetrics();
     refreshLogs();
+    refreshIncidentCount();
 }
 
 updateClock();

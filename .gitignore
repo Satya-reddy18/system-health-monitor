@@ -13,6 +13,15 @@ logs/
 reports/
 *.log
 
+# Local SQLite incident database
+instance/
+*.db
+*.db-wal
+*.db-shm
+
+# Test cache
+.pytest_cache/
+
 # Sensitive files
 .env
 .env.*

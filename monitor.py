@@ -12,7 +12,17 @@ LOG_DIR = os.path.join(BASE_DIR, "logs")
 REPORT_DIR = os.path.join(BASE_DIR, "reports")
 LOG_FILE = os.path.join(LOG_DIR, "health_monitor.log")
 
-THRESHOLD = 80.0  # percent
+
+def _threshold_from_env(default=80.0):
+    """Alert threshold in percent; override with ALERT_THRESHOLD (1-100)."""
+    try:
+        value = float(os.environ.get("ALERT_THRESHOLD", default))
+    except ValueError:
+        return default
+    return value if 1 <= value <= 100 else default
+
+
+THRESHOLD = _threshold_from_env()  # percent
 DISK_PATH = os.path.abspath(os.sep)  # e.g. C:\ on Windows, / on Linux
 
 os.makedirs(LOG_DIR, exist_ok=True)
