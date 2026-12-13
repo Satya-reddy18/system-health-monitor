@@ -222,6 +222,7 @@
             t.restricted
                 ? el("p", { class: "demo-banner" }, "Troubleshooting comments, root cause analysis and resolution notes are visible to signed-in support staff only.")
                 : actionsSection(t),
+            t.restricted ? null : aiSection(t),
             t.restricted ? null : section("Root Cause Analysis", textBlock(t.root_cause, "Not recorded yet.")),
             t.restricted ? null : section("Resolution Notes", textBlock(t.resolution_notes, "Not recorded yet.")),
             !t.restricted && t.status !== "Closed" ? investigationSection(t) : null,
@@ -304,6 +305,59 @@
             el("button", { class: "btn", type: "submit" }, "Update Status"), msgS));
         }
         return section("Actions", ...nodes);
+    }
+
+    // ---- AI Incident Analyzer (advisory only: it never changes the ticket) ----------
+    const aiResults = {};  // ticket number -> last analysis shown in this page
+
+    function aiSection(t) {
+        const cfg = meta && meta.ai;
+        if (!SIGNED_IN || !cfg) return null;
+        const out = el("div", { id: "ai-output", class: "ai-output", "aria-live": "polite" });
+        const msg = msgNode();
+        const btn = el("button", { class: "btn btn-ai", type: "button", disabled: !cfg.enabled }, "Analyze with AI");
+        btn.addEventListener("click", async () => {
+            btn.disabled = true;
+            btn.textContent = "Analyzing…";
+            showMsg(msg, "");
+            try {
+                const result = await api(`/api/incidents/${encodeURIComponent(t.number)}/ai-analysis`, { method: "POST", body: {} });
+                aiResults[t.number] = result;
+                // The popup may have been re-rendered or switched to another ticket meanwhile.
+                const live = document.getElementById("ai-output");
+                if (live && currentTicket && currentTicket.number === t.number) setChildren(live, renderAnalysis(result));
+            } catch (err) {
+                showMsg(msg, err.message);
+            } finally {
+                btn.disabled = false;
+                btn.textContent = "Analyze with AI";
+            }
+        });
+        if (aiResults[t.number]) setChildren(out, renderAnalysis(aiResults[t.number]));
+        return section("AI Incident Analyzer",
+            el("p", { class: "muted small" }, cfg.enabled
+                ? `Sends a minimal, redacted summary of this incident (no names, emails, comments, root cause or resolution notes) to Google Gemini (${cfg.model}). The AI only suggests; it never changes the ticket.`
+                : "AI analysis is not configured on this server. An administrator can enable it by setting GEMINI_API_KEY."),
+            el("div", { class: "inline-form" }, btn), msg, out);
+    }
+
+    function renderAnalysis(r) {
+        const a = r.analysis;
+        return el("div", { class: "ai-result" },
+            el("p", { class: "ai-warning" }, r.disclaimer),
+            r.metrics_warning ? el("p", { class: "ai-warning" }, r.metrics_warning) : null,
+            el("h4", {}, "Summary"), el("p", { class: "pre" }, a.summary),
+            el("h4", {}, "Possible causes (unconfirmed, not root cause analysis)"),
+            el("ul", { class: "ai-list" }, ...a.possible_causes.map((c) => el("li", {},
+                el("strong", {}, c.cause), " ", el("span", { class: `badge ai-${c.likelihood}` }, `${c.likelihood} likelihood`),
+                el("div", { class: "muted small pre" }, c.reasoning)))),
+            el("h4", {}, "Suggested troubleshooting steps"),
+            el("ol", { class: "ai-list" }, ...a.troubleshooting_steps.map((s) => el("li", { class: "pre" }, s))),
+            el("h4", {}, "Suggested escalation"),
+            el("p", {}, el("strong", {}, a.escalation.team), el("span", { class: "muted" }, ` · ${a.escalation.reason}`)),
+            el("h4", {}, "Suggested incident notes (draft)"),
+            el("p", { class: "pre ai-notes" }, a.suggested_notes),
+            el("p", { class: "muted small" }, `Generated ${fmt(r.generated_at)} by ${r.model}. Not saved to the ticket.`));
     }
 
     function investigationSection(t) {

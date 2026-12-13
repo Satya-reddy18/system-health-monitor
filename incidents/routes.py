@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 
 import monitor
 
-from . import auth, db, security, service
+from . import ai, auth, db, security, service
 from .models import (CATEGORIES, PRIORITIES, ROLES, SECURITY_EVENT_TYPES, SECURITY_RESULTS, STATUSES, TRANSITIONS,
                      User)
 
@@ -153,6 +153,7 @@ def api_meta():
         engineers=[u.to_dict(private=user is not None) for u in service.list_engineers(db.Session)],
         user=user.to_dict(private=True) if user else None,
         threshold=monitor.THRESHOLD,
+        ai=ai.public_config() if user else None,
     )
 
 
@@ -234,6 +235,28 @@ def api_investigation(ref):
     ticket = service.get_ticket_by_ref(db.Session, ref)
     service.update_investigation(db.Session, ticket, _json_body(), auth.current_user())
     return _commit_and_return(ticket)
+
+
+@bp.route("/api/incidents/<ref>/ai-analysis", methods=["POST"])
+@auth.login_required
+def api_ai_analysis(ref):
+    """Advisory AI analysis. Read-only: nothing is stored and the ticket is not changed."""
+    user = auth.current_user()
+    ticket = service.get_ticket_by_ref(db.Session, ref)
+    number = ticket.number
+    try:
+        result = ai.analyze_ticket(ticket, user)
+    except ai.AIError as exc:
+        db.Session.rollback()
+        detail = f" ({exc.diagnostic})" if exc.diagnostic else ""
+        print(f"[ai] analysis of {number} by {user.username} failed: {exc.kind}{detail}", flush=True)
+        response = jsonify(error=str(exc), kind=exc.kind)
+        if exc.retry_after:
+            response.headers["Retry-After"] = str(exc.retry_after)
+        return response, exc.status_code
+    db.Session.rollback()  # the analysis never writes; discard anything loaded
+    print(f"[ai] analysis of {number} by {user.username} succeeded ({result['model']}, attempts={result['attempts']})", flush=True)
+    return jsonify(result)
 
 
 # ---- user management ------------------------------------------------------------------
