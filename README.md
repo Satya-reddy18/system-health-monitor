@@ -29,6 +29,11 @@ Built as a portfolio project to demonstrate core **Site Reliability Engineering 
 - **Incident reporting:** downloadable daily incident report, **MTTR** (Mean Time to Resolve), statistics and resolution history
 - **Roles:** Admin and Support Engineer; a **read-only public demo** for visitors who are not signed in
 
+### AI Incident Analyzer (optional)
+- **Analyze with AI** button in the ticket window for signed-in engineers and admins, using Google Gemini
+- Suggests an incident summary, **possible** (unconfirmed) causes, troubleshooting steps, an escalation team and draft notes
+- **Advisory only:** nothing is saved, and the AI cannot change status, close tickets, run commands or change settings
+
 ## Technologies
 
 | Area      | Technology |
@@ -38,6 +43,7 @@ Built as a portfolio project to demonstrate core **Site Reliability Engineering 
 | Database  | SQLAlchemy 2 with SQLite (local) or PostgreSQL (cloud, via `DATABASE_URL`) |
 | Security  | Werkzeug password hashing (scrypt), session auth, CSRF tokens, CSP headers |
 | Frontend  | HTML, CSS, JavaScript (no framework) |
+| AI (optional) | Google Gen AI Python SDK (`google-genai`) with a Gemini model |
 | Testing   | pytest |
 
 ## Project Structure
@@ -55,6 +61,8 @@ System-Health-Monitor/
 │   ├── service.py         # Business logic: validation, tickets, workflow, auto-incidents, MTTR, reports
 │   ├── auth.py            # Login sessions, roles, CSRF, login throttling
 │   ├── routes.py          # Incident pages and JSON API (Flask blueprint)
+│   ├── security.py        # Security event logging and search
+│   ├── ai.py              # AI Incident Analyzer (Gemini): data minimisation, rate limits, validation
 │   └── demo.py            # Optional sample tickets for a public demo
 ├── templates/
 │   ├── index.html         # Health dashboard
@@ -117,6 +125,7 @@ Open ──► Assigned ──► In Progress ◄──► Pending
 | Delete tickets |  |  | ✓ |
 | Create / deactivate users |  |  | ✓ |
 | View security logs |  |  | ✓ |
+| Analyze with AI |  | ✓ | ✓ |
 
 ### Security event logging
 
@@ -134,6 +143,39 @@ Security events are stored in the `security_events` table and also printed to th
 
 Each event records a UTC timestamp, event type, result (`success`, `failure`, `denied`, `locked`), actor, action (HTTP method and path, or a short description), target, details and client IP. **Passwords, session cookies, CSRF tokens, secret keys, request bodies and query strings are never logged.** Text is cleaned of control characters, so log lines can't be forged.
 
+### AI Incident Analyzer
+
+Signed-in staff see an **AI Incident Analyzer** section in the ticket window. **Analyze with AI** sends a short, redacted description of the incident to Google Gemini and shows:
+
+- an incident **summary**;
+- **possible causes**, each with a likelihood. These are hypotheses, **not a confirmed root cause analysis**, and are shown separately from the ticket's own *Root Cause Analysis* field;
+- suggested **troubleshooting steps** for an engineer to carry out by hand;
+- a suggested **escalation team** (from a fixed list);
+- **draft incident notes**.
+
+**What it never does:** the result is not stored, and the endpoint never writes to the database. The AI cannot change status, assign, close or delete tickets, add comments, run commands or change settings. An engineer decides what to copy into the ticket.
+
+**What is sent to Gemini:** incident number, title, description, category, priority, status, origin (manual or monitoring), timestamps, reopen count, whether it is assigned, the sequence of statuses, the alert threshold, and for automatic incidents the resource, occurrences and last/peak values. Before sending, emails, IP addresses, URLs, `key=value` secrets and long token-like strings in the title and description are masked, and the text is length-limited.
+**Never sent:** names, usernames or emails of people, comments, root cause, resolution notes, status-change notes, the API key or any server secret.
+
+**Host-level metrics warning:** CPU, RAM and disk values come from `psutil`, which in a container (for example on Render) may report the **host machine** rather than the container's own limits. The analyzer tells Gemini this and shows the warning with every CPU, Memory or Disk analysis.
+
+**Safeguards**
+
+| Safeguard | Detail |
+|-----------|--------|
+| Access | Signed-in Support Engineer or Admin; `POST` with CSRF token. Visitors get 401 |
+| API key | Read only from `GEMINI_API_KEY`; never logged, returned or shown in errors |
+| Timeout and retry | `GEMINI_TIMEOUT_SECONDS` (default 25 s, max 50 s, under Gunicorn's 60 s) is the total budget. Only an HTTP 503 (model overloaded) is retried, **once**, after a 2–3 s backoff, and only if at least 8 s of the budget remain; the retry uses the remaining time as its timeout |
+| Rate limits | Per user: `AI_RATE_LIMIT_PER_USER` calls per `AI_RATE_LIMIT_WINDOW_SECONDS` (default 5 per 10 min). Whole server: `AI_RATE_LIMIT_GLOBAL_PER_MINUTE` (default 10). In memory, reset on restart |
+| Output | JSON schema requested; response validated, lengths capped, escalation team restricted to a fixed list. The page renders it as plain text (no HTML) |
+| Prompt injection | Ticket text is passed as JSON data, and the model is told to ignore instructions inside it. Since the output is only displayed, injected text cannot trigger actions |
+| Errors | Missing key → 503; Gemini overloaded after the retry → 503 `unavailable` with `Retry-After: 30` and a "temporarily unavailable, try again in a minute" message; quota/rate limit → 429 with `Retry-After`; timeout → 504; invalid credentials, unknown model, API or network failure, or invalid output → 502. Messages are generic and never include the raw API response |
+
+Each call is logged to the server log as `[ai] analysis of INC0001 by <username> succeeded (model, attempts=N)` or `failed: <reason> (exception=..., upstream_http=..., upstream_status=...)`. Only the exception class, HTTP code and Google status word are logged, never the upstream message, incident content or the key.
+
+**Getting a key (free):** create an API key in Google AI Studio and set it as `GEMINI_API_KEY`. Free-tier quotas are small and change over time; check AI Studio's rate-limit page. On the free tier, Google may use prompts to improve its products, which is another reason only minimal, redacted data is sent.
+
 ## API Endpoints
 
 ### Monitoring (unchanged)
@@ -145,7 +187,7 @@ Each event records a UTC timestamp, event type, result (`success`, `failure`, `d
 | `GET /report/download` | Today's health report |
 
 ### Incidents
-`<ref>` is a ticket number such as `INC0001` (or a numeric id). Changes need a signed-in session and the `X-CSRF-Token` header (the token is in the page's `csrf-token` meta tag). Errors return `{"error": "..."}` with status 400, 401, 403, 404, 409 or 503.
+`<ref>` is a ticket number such as `INC0001` (or a numeric id). Changes need a signed-in session and the `X-CSRF-Token` header (the token is in the page's `csrf-token` meta tag). Errors return `{"error": "..."}` with status 400, 401, 403, 404, 409 or 503 (the AI endpoint can also return 429, 502 and 504).
 
 | Method & path | Access | Description |
 |---------------|--------|-------------|
@@ -162,6 +204,7 @@ Each event records a UTC timestamp, event type, result (`success`, `failure`, `d
 | `POST /api/incidents/<ref>/status` | engineer | `{"status": "Resolved", "note": "...", "root_cause": "...", "resolution_notes": "..."}` |
 | `POST /api/incidents/<ref>/comments` | engineer | `{"body": "...", "kind": "troubleshooting" \| "note"}` |
 | `PUT /api/incidents/<ref>/investigation` | engineer | `{"root_cause": "...", "resolution_notes": "..."}` |
+| `POST /api/incidents/<ref>/ai-analysis` | engineer | Advisory AI analysis (body `{}`); read-only, not stored. 429/502/503/504 on limits or AI failures |
 | `DELETE /api/incidents/<ref>` | admin | Delete a ticket and its history |
 | `GET /api/users` | engineer | Engineers with contact details |
 | `POST /api/users`, `PATCH /api/users/<id>` | admin | Create user; update name, email, role, active flag, password |
@@ -211,6 +254,11 @@ Open **http://127.0.0.1:5000** (health) and **http://127.0.0.1:5000/incidents** 
 | `SESSION_COOKIE_SECURE` | `1` on Render | Send the session cookie over HTTPS only |
 | `TRUST_PROXY` | auto on Render | Trust one reverse proxy for client IP/scheme |
 | `MONITOR_DISABLED` | unset | `1` disables the background monitor (used by tests) |
+| `GEMINI_API_KEY` | unset | Enables the AI Incident Analyzer. **Secret**: set it only as an environment variable |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model ID (letters, digits, `.`, `-`, `_`) |
+| `GEMINI_TIMEOUT_SECONDS` | `25` | Request timeout (5–50) |
+| `AI_RATE_LIMIT_PER_USER`, `AI_RATE_LIMIT_WINDOW_SECONDS` | `5`, `600` | Per-user AI call limit and window |
+| `AI_RATE_LIMIT_GLOBAL_PER_MINUTE` | `10` | AI calls per minute for the whole server |
 
 Also: logging interval `LOG_INTERVAL_SECONDS` in `app.py`, dashboard refresh `REFRESH_MS` in `static/script.js`.
 
@@ -227,6 +275,7 @@ The existing service settings stay the same:
 1. `SECRET_KEY`: a long random string (for example the output of `python -c "import secrets; print(secrets.token_hex(32))"`).
 2. `ADMIN_USERNAME` and `ADMIN_PASSWORD`: your first admin. After the first successful start you can remove `ADMIN_PASSWORD`; it is only used while no admin account exists.
 3. `DATABASE_URL`: see below. Optionally `SEED_DEMO_DATA=1` for a populated public demo.
+4. Optional: `GEMINI_API_KEY` to enable the AI Incident Analyzer (and `GEMINI_MODEL` to change the model). Without it, the button is shown disabled and everything else works as before.
 
 ### Database for persistent tickets
 Without `DATABASE_URL`, tickets go to SQLite on Render's **temporary filesystem and are lost on every deploy or restart**. For persistence, point `DATABASE_URL` at PostgreSQL. Free options (no purchase required; check each provider's current limits):
@@ -236,7 +285,7 @@ Without `DATABASE_URL`, tickets go to SQLite on Render's **temporary filesystem 
 
 The app creates its tables automatically on first start. Credentials live only in the environment variable, never in the code. If the database is unreachable, the health dashboard keeps working and the incident pages show a "temporarily unavailable" message until it is back.
 
-**Free web service limits:** the service sleeps after about 15 minutes without traffic, so no samples or automatic incidents are recorded while it sleeps. Metrics describe the Render container, not your own computer.
+**Free web service limits:** the service sleeps after about 15 minutes without traffic, so no samples or automatic incidents are recorded while it sleeps. Metrics come from Render's machine, not your own computer. Because `psutil` reads machine-wide figures, they may describe the **host** rather than your container's limits (for example a total RAM far above the plan's allowance).
 
 ## Testing
 
@@ -245,7 +294,7 @@ pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-The suite (73 tests) uses a fresh temporary SQLite database per test and **simulated metrics**, so it never stresses the machine. It covers manual ticket creation and validation, automatic incident creation, duplicate prevention (including a concurrent-sample test and the database unique constraint), escalation, recovery without auto-close, reopen/new-ticket rules, assignment and status transitions, authentication, authorization, CSRF, login throttling, persistence across a restart, MTTR and reports, security event logging (events recorded, no secrets logged, admin-only access, filters), and regression tests for the original monitoring, logging, report and Gunicorn config.
+The suite (109 tests) uses a fresh temporary SQLite database per test and **simulated metrics**, so it never stresses the machine. It covers manual ticket creation and validation, automatic incident creation, duplicate prevention (including a concurrent-sample test and the database unique constraint), escalation, recovery without auto-close, reopen/new-ticket rules, assignment and status transitions, authentication, authorization, CSRF, login throttling, persistence across a restart, MTTR and reports, security event logging (events recorded, no secrets logged, admin-only access, filters), the AI Incident Analyzer with a **mocked** Gemini client (no API key or network needed: access control, CSRF, data minimisation and redaction, no ticket changes, quota/timeout/API/invalid-response handling, rate limits, key never logged), and regression tests for the original monitoring, logging, report and Gunicorn config.
 
 To run the same suite against PostgreSQL, set `TEST_DATABASE_URL` to a **throwaway** database (tests drop all tables in it).
 

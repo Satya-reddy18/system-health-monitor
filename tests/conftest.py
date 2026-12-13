@@ -14,7 +14,8 @@ sys.path.insert(0, ROOT)
 os.environ["MONITOR_DISABLED"] = "1"
 os.environ["SECRET_KEY"] = "test-only-secret"
 os.environ["DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "import.db")
-for var in ("ADMIN_USERNAME", "ADMIN_PASSWORD", "SEED_DEMO_DATA", "ALERT_THRESHOLD", "RENDER"):
+for var in ("ADMIN_USERNAME", "ADMIN_PASSWORD", "SEED_DEMO_DATA", "ALERT_THRESHOLD", "RENDER",
+            "GEMINI_API_KEY", "GOOGLE_API_KEY", "GEMINI_MODEL"):  # tests never call the real Gemini API
     os.environ.pop(var, None)
 
 import pytest  # noqa: E402
