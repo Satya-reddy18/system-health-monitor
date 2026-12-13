@@ -298,6 +298,26 @@ The suite (109 tests) uses a fresh temporary SQLite database per test and **simu
 
 To run the same suite against PostgreSQL, set `TEST_DATABASE_URL` to a **throwaway** database (tests drop all tables in it).
 
+## Known Limitations
+
+**Host-level metrics in containers.** `psutil` reads machine-wide Linux sources (`/proc/meminfo`, `/proc/stat`, `statvfs("/")`, boot time) and does not apply the container's cgroup limits. On Render the dashboard can therefore show the **host's** totals (for example about 30 GB RAM and about 387 GB disk) rather than the plan's allowance (about 512 MB RAM and 0.1 CPU on the free tier; check Render's pricing page for current figures). Consequences:
+
+- A host disk reading above the threshold can open an automatic **Disk** incident that the service cannot act on.
+- Real memory pressure or CPU throttling inside the container may **not** be detected.
+- Uptime is the host's uptime.
+
+The AI Incident Analyzer warns about this in every CPU, Memory or Disk analysis. A fix (reading cgroup v1/v2 limits for RAM and CPU, and optionally switching off disk incidents in containers) has been designed but **not implemented yet**. Local Windows readings are not affected.
+
+**Intermittent concurrency test.** `tests/test_monitor_incidents.py::test_concurrent_samples_do_not_duplicate` sometimes fails, on `main` as well (7 of 15 runs in one measurement). Duplicate prevention holds, and only one ticket is ever created. What fails is the final assertion on `occurrence_count`: when 4 threads update the same ticket at the same moment under SQLite, read-modify-write updates can be lost, for example 2 instead of 4. In normal operation only one monitor thread records a sample at a time (one Gunicorn worker plus the `logs/monitor.lock` file lock), so the practical impact is at most a slightly low occurrence count. Re-run the suite if this single test fails. An atomic SQL increment would fix it.
+
+**Other limitations**
+
+- Login throttling and AI rate limits are kept in memory, so they reset on restart and are counted per worker process.
+- The security event log has no automatic retention or size limit.
+- On Render's free tier the service sleeps after about 15 minutes without traffic, and no samples or automatic incidents are recorded while it sleeps. Without `DATABASE_URL`, tickets are lost on every deploy or restart.
+- Gemini free-tier quotas are small and change over time. Google may use free-tier prompts to improve its products. At times of high demand, analyses can fail with "temporarily unavailable" even after the single retry.
+- The automated tests run on Windows with SQLite, so they don't start Gunicorn or use PostgreSQL (set `TEST_DATABASE_URL` to run them against a throwaway PostgreSQL database).
+
 ## Possible Enhancements
 
 - Email or chat notifications for P1/P2 incidents
